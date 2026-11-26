@@ -1,7 +1,11 @@
 # Keeps the Supabase "Camper" database awake.
 # Supabase pauses free databases after about 7 days without enough activity.
-# A read every 3 days was NOT enough (paused Oct 2026), so this job now
-# WRITES a small timestamp row once a day. The row is named "keepalive:ping".
+# Supabase's help pages say "a few requests a day" is usually enough.
+# History: a read every 3 days was NOT enough (paused Oct 2026).
+#          One write a day was NOT enough either (warning email Nov 26, 2026).
+# So this job now runs every 4 hours (6 times a day). Each run WRITES a small
+# timestamp row named "keepalive:ping", then READS it back. That is about
+# 12 database requests a day.
 # The trailer log app ignores that row, so it never appears in trips or reports.
 # It can also be run by hand from the Actions tab ("Run workflow").
 
@@ -9,22 +13,28 @@ name: Keep Supabase awake
 
 on:
   schedule:
-    - cron: "0 12 * * *"      # every day at 12:00 UTC (8:00 AM Eastern)
+    - cron: "17 */4 * * *"    # every 4 hours, at 17 minutes past the hour (UTC)
   workflow_dispatch:          # lets you run it by hand from the Actions tab
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Write today's timestamp to the keepalive row
+      - name: Write a timestamp to the keepalive row, then read it back
         run: |
+          URL="https://wojzaavwrkttwxzydong.supabase.co/rest/v1/trailer_rows"
+          KEY="sb_publishable_9_EUnkC32s8WkhTa5qHVbA_q2y3UWwH"
           NOW_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           NOW_MS=$(date +%s000)
-          curl --fail --silent --show-error -X POST \
-            "https://wojzaavwrkttwxzydong.supabase.co/rest/v1/trailer_rows?on_conflict=id" \
-            -H "apikey: sb_publishable_9_EUnkC32s8WkhTa5qHVbA_q2y3UWwH" \
-            -H "Authorization: Bearer sb_publishable_9_EUnkC32s8WkhTa5qHVbA_q2y3UWwH" \
+          curl --fail --silent --show-error -X POST "$URL?on_conflict=id" \
+            -H "apikey: $KEY" \
+            -H "Authorization: Bearer $KEY" \
             -H "Content-Type: application/json" \
             -H "Prefer: resolution=merge-duplicates" \
             -d "{\"id\":\"keepalive:ping\",\"body\":{\"last_ping\":\"$NOW_ISO\"},\"ts\":$NOW_MS,\"deleted\":false}"
-          echo "Supabase keepalive write OK at $NOW_ISO"
+          echo "Write OK at $NOW_ISO"
+          curl --fail --silent --show-error "$URL?select=id,body&id=eq.keepalive:ping" \
+            -H "apikey: $KEY" \
+            -H "Authorization: Bearer $KEY"
+          echo ""
+          echo "Read OK"
